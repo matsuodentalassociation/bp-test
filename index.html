@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>血圧テスト</title>
+<style>
+  body{font-family:sans-serif;padding:16px;text-align:center}
+  button{display:block;width:100%;padding:20px;margin:12px 0;font-size:22px}
+  #msg{font-size:20px;margin:16px 0}
+  #result{font-size:34px;font-weight:bold;color:#067d2e}
+</style>
+</head>
+<body>
+<h2>血圧テスト</h2>
+<button id="b1">① 登録（「P」点滅中に押す）</button>
+<button id="b2">② 受信（測定して［通信］の後に押す）</button>
+<div id="msg">①から始めてください</div>
+<div id="result"></div>
+<script>
+let device;
+const msg = t => document.getElementById('msg').textContent = t;
+
+function sfloat(v, i) {
+  const r = v.getUint16(i, true);
+  let m = r & 0x0fff, e = r >> 12;
+  if (m >= 0x800) m -= 0x1000;
+  if (e >= 8) e -= 16;
+  return m * Math.pow(10, e);
+}
+
+function show(ev) {
+  const v = ev.target.value;
+  const f = v.getUint8(0);
+  const k = (f & 1) ? 7.50062 : 1;
+  let i = 7;
+  if (f & 2) i += 7;
+  let html = '成功！<br>上 ' + Math.round(sfloat(v, 1) * k) +
+             '<br>下 ' + Math.round(sfloat(v, 3) * k);
+  if (f & 4) html += '<br>脈 ' + Math.round(sfloat(v, i));
+  document.getElementById('result').innerHTML = html;
+  msg('受信できました');
+}
+
+async function connect() {
+  const server = await device.gatt.connect();
+  const service = await server.getPrimaryService('blood_pressure');
+  const ch = await service.getCharacteristic('blood_pressure_measurement');
+  ch.addEventListener('characteristicvaluechanged', show);
+  await ch.startNotifications();
+  try {
+    const ts = await server.getPrimaryService('current_time');
+    const tc = await ts.getCharacteristic('current_time');
+    const d = new Date(), y = d.getFullYear();
+    await tc.writeValue(new Uint8Array([y & 255, y >> 8, d.getMonth() + 1, d.getDate(),
+      d.getHours(), d.getMinutes(), d.getSeconds(), d.getDay() || 7, 0, 1]));
+  } catch (e) {}
+}
+
+document.getElementById('b1').onclick = async () => {
+  try {
+    if (!navigator.bluetooth) return msg('AndroidのChromeで開いてください');
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'BLEsmart_' }, { services: ['blood_pressure'] }],
+      optionalServices: ['blood_pressure', 'current_time']
+    });
+    msg('接続中…');
+    await connect();
+    msg('登録できました。血圧を測ってください');
+  } catch (e) { msg('失敗：' + e.message); }
+};
+
+document.getElementById('b2').onclick = async () => {
+  try {
+    if (!device) return msg('先に①を押してください');
+    msg('受信中…');
+    await connect();
+  } catch (e) { msg('失敗：' + e.message + '　もう一度［通信］を押してから②'); }
+};
+</script>
+</body>
+</html>
